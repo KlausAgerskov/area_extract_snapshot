@@ -30,7 +30,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .clip_tools import safe_name
-from .compat import enum_value, field_origin_is, polygon_layer_filter
+from .compat import enum_value, field_origin_is, is_polygon_layer, polygon_layer_filter
 from .export_task import FORMATS
 
 SETTINGS_PREFIX = "LocalClipExport/"
@@ -287,6 +287,13 @@ class LocalClipExportDialog(QDialog):
         self._update_selection_widgets()
         self.format_combo.setEnabled(self.rb_separate.isChecked())
         self._suggest_name()
+
+    def use_clip_layer(self, layer):
+        """Use ``layer`` (normally the active layer) as clip layer if it is a polygon layer."""
+        if not is_polygon_layer(layer):
+            return
+        self.clip_layer_combo.setLayer(layer)
+        self.rb_layer.setChecked(True)
 
     def _watch_selection(self, layer):
         if self._clip_layer is not None:

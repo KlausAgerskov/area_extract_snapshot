@@ -10,7 +10,8 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
 
 1. Click the toolbar button (or *Vector ▸ Local Clip Export*).
 2. **Clip area**
-   - *Polygon layer* – if the layer has selected features, only those are used
+   - *Polygon layer* – the active layer in the Layers panel is preselected
+     when it is a polygon layer. If the layer has selected features, only those are used
      (the checkbox is ticked automatically); otherwise all features.
    - *Current map canvas extent* – the visible map area (rotation is respected).
    - *Buffer* – enlarges the clip area by a number of meters. Geographic CRSs are
@@ -32,6 +33,12 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
    - `export_info.txt` describing clip area, buffer, layers and feature counts.
 5. Optionally save layer styles (inside the GeoPackage / as `.qml` sidecars) and
    add the result to the project as a new group.
+
+   Only these style categories are copied: **Symbology, Labels, Rendering
+   (scale visibility, opacity, blending …) and Map tips**. Forms, field
+   configuration, aliases, actions, joins, variables, diagrams and layer flags
+   such as *Layer required by the project* stay at QGIS defaults on the copy.
+   Output fields carry only name, type, length and precision.
 
 The export runs as a background task (progress and cancel in the task manager).
 

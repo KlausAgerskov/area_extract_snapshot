@@ -79,3 +79,16 @@ def field_origin_is(fields, index, kind):
         return fields.fieldOrigin(index) == target
     except Exception:  # noqa: BLE001
         return False
+
+
+def is_polygon_layer(layer):
+    """True for a vector layer with polygon geometry (Qt5/Qt6, old/new enums)."""
+    from qgis.core import QgsVectorLayer, QgsWkbTypes
+    if not isinstance(layer, QgsVectorLayer) or not layer.isSpatial():
+        return False
+    geom_enum = getattr(Qgis, "GeometryType", None)
+    if geom_enum is not None and hasattr(geom_enum, "Polygon"):
+        polygon = geom_enum.Polygon
+    else:
+        polygon = QgsWkbTypes.PolygonGeometry
+    return layer.geometryType() == polygon

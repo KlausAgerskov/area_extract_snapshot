@@ -163,15 +163,30 @@ class ExportTask(QgsTask):
         return writer
 
     @staticmethod
+    def _plain_field(field):
+        """Copy of ``field`` without QGIS field configuration (alias, default value,
+        constraints). Only name, type, length and precision are written – the
+        writer would otherwise store e.g. aliases in the GeoPackage schema."""
+        out = QgsField(field.name(), field.type(), field.typeName(), field.length(), field.precision())
+        try:
+            out.setSubType(field.subType())
+        except AttributeError:
+            pass
+        return out
+
+    @staticmethod
     def _output_fields(fields, driver, fid_is_pk=False):
         """GeoPackage uses 'fid' as primary key. A 'fid' field that is not an integer
         primary key in the source (and therefore may hold duplicates) is renamed."""
         if driver != "GPKG":
-            return QgsFields(fields)
+            out = QgsFields()
+            for f in fields:
+                out.append(ExportTask._plain_field(f))
+            return out
         out = QgsFields()
         names = {f.name().lower() for f in fields}
         for f in fields:
-            field = QgsField(f)
+            field = ExportTask._plain_field(f)
             if f.name().lower() == "fid" and not (fid_is_pk and is_integer_field(f)):
                 new_name = "fid_orig"
                 i = 2

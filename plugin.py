@@ -7,13 +7,15 @@ from datetime import datetime
 from qgis.core import (
     QgsApplication,
     QgsGeometry,
-    QgsMapLayerStyle,
+    QgsMapLayer,
+    QgsReadWriteContext,
     QgsPointXY,
     QgsProject,
     QgsVectorLayer,
 )
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
+from qgis.PyQt.QtXml import QDomDocument
 from qgis.PyQt.QtWidgets import QMessageBox, QPushButton
 
 try:  # Qt5 (and QGIS' Qt6 shim)
@@ -22,7 +24,7 @@ except ImportError:  # Qt6: QAction lives in QtGui
     from qgis.PyQt.QtGui import QAction
 
 from .clip_tools import buffer_in_meters, make_valid, safe_name, union_of_features, unique_name
-from .compat import message_level
+from .compat import enum_value, message_level
 from .dialog import LocalClipExportDialog
 from .export_task import ExportTask, LayerJob, remove_marker, write_marker
 
@@ -68,6 +70,7 @@ class LocalClipExportPlugin:
     def show_dialog(self):
         if self.dialog is None:
             self.dialog = LocalClipExportDialog(self.iface, self.run_export)
+        self.dialog.use_clip_layer(self.iface.activeLayer())
         self.dialog.show()
         self.dialog.raise_()
         self.dialog.activateWindow()
@@ -241,9 +244,9 @@ class LocalClipExportPlugin:
                 continue
             src = project.mapLayer(res["source_layer_id"]) if res["source_layer_id"] else None
             if src is not None:
-                style = QgsMapLayerStyle()
-                style.readFromLayer(src)
-                style.writeToLayer(out_layer)
+                err = _copy_style(src, out_layer)
+                if err:
+                    task.errors.append("{}: style not copied ({})".format(res["display_name"], err))
                 if p["save_styles"]:
                     err = self._save_style(out_layer, res)
                     if err:
@@ -281,13 +284,14 @@ class LocalClipExportPlugin:
             try:
                 if hasattr(layer, "saveStyleToDatabaseV2"):
                     # QGIS >= 3.40: returns (SaveStyleResults, message)
-                    result = layer.saveStyleToDatabaseV2(name, "Copied by Local Clip Export", True, "")
+                    result = layer.saveStyleToDatabaseV2(
+                        name, "Copied by Local Clip Export", True, "", style_categories())
                     return (result[-1] if isinstance(result, tuple) else "") or ""
                 return layer.saveStyleToDatabase(name, "Copied by Local Clip Export", True, "") or ""
             except Exception as e:  # noqa: BLE001
                 return str(e)
         qml = os.path.splitext(res["path"])[0] + ".qml"
-        result = layer.saveNamedStyle(qml)
+        result = layer.saveNamedStyle(qml, style_categories())
         ok = result[1] if isinstance(result, tuple) else True
         return "" if ok else str(result[0])
 
@@ -304,6 +308,38 @@ class LocalClipExportPlugin:
                 QgsApplication.messageLog().logMessage(err, PLUGIN_NAME, message_level("Warning"))
 
         self._push_with_folder_button(text, p["out_dir"], level, 0 if task.errors else 15)
+
+
+# Only these parts of a layer style are copied. Everything else (forms, field
+# configuration, actions, joins, layer flags such as "Layer required by the
+# project", variables, diagrams …) is left at QGIS defaults on the copy.
+STYLE_CATEGORY_NAMES = ("Symbology", "Labeling", "Rendering", "MapTips")
+
+
+def style_categories():
+    categories = None
+    for name in STYLE_CATEGORY_NAMES:
+        try:
+            value = enum_value(QgsMapLayer, "StyleCategory", name)
+        except AttributeError:  # category not available in this QGIS version
+            continue
+        categories = value if categories is None else categories | value
+    return categories
+
+
+def _copy_style(src, dest):
+    """Copy only the chosen style categories from ``src`` to ``dest``. Returns an error text."""
+    categories = style_categories()
+    doc = QDomDocument("qgis")
+    err = src.exportNamedStyle(doc, QgsReadWriteContext(), categories)
+    if err:
+        return err
+    result = dest.importNamedStyle(doc, categories)
+    ok, msg = (result[0], result[1]) if isinstance(result, tuple) else (bool(result), "")
+    if not ok:
+        return msg or "import failed"
+    dest.triggerRepaint()
+    return ""
 
 
 def _user_name():
