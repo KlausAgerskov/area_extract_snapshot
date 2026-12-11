@@ -124,3 +124,29 @@ def extract_geometry_type(geom, geometry_type):
         return out
 
     return None
+
+
+def conform_geometry(geom, target_wkb):
+    """Make ``geom`` match the output layer type ``target_wkb``.
+
+    Some sources declare a layer as e.g. MultiPolygon while the individual
+    geometries are stored as MultiSurface/CurvePolygon (typical for data from
+    ArcGIS / SQL Server). GPKG and Shapefile accept that silently, but strict
+    drivers such as FlatGeobuf reject every such feature ("Mismatched geometry
+    type"). Curves are linearised and single/multi is aligned with the layer.
+    """
+    from qgis.core import QgsWkbTypes
+
+    if geom is None or geom.isEmpty():
+        return geom
+    out = geom
+    if QgsWkbTypes.isCurvedType(out.wkbType()) and not QgsWkbTypes.isCurvedType(target_wkb):
+        out = QgsGeometry(out.constGet().segmentize())
+    target_multi = QgsWkbTypes.isMultiType(target_wkb)
+    if target_multi and not out.isMultipart():
+        out = QgsGeometry(out)
+        out.convertToMultiType()
+    elif not target_multi and out.isMultipart() and out.constGet().partCount() == 1:
+        out = QgsGeometry(out)
+        out.convertToSingleType()
+    return out

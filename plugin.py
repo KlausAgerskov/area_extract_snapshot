@@ -24,7 +24,7 @@ except ImportError:  # Qt6: QAction lives in QtGui
 from .clip_tools import buffer_in_meters, make_valid, safe_name, union_of_features, unique_name
 from .compat import message_level
 from .dialog import LocalClipExportDialog
-from .export_task import ExportTask, LayerJob
+from .export_task import ExportTask, LayerJob, remove_marker, write_marker
 
 PLUGIN_NAME = "Local Clip Export"
 
@@ -136,16 +136,18 @@ class LocalClipExportPlugin:
             return
 
         now = datetime.now()
-        sub = dlg.subfolder_name(now)
-        out_dir = os.path.join(base_folder, sub)
-        i = 2
-        while os.path.exists(out_dir):
-            out_dir = os.path.join(base_folder, "{}_{}".format(sub, i))
-            i += 1
+        try:
+            out_dir = self._reserve_folder(base_folder, dlg.subfolder_name(now))
+        except OSError as e:
+            self._warn("Could not create the output folder in\n{}\n\n{}".format(base_folder, e))
+            return
         sub = os.path.basename(out_dir)
 
         used = {"clip_boundary"} if dlg.cb_include_boundary.isChecked() else set()
-        jobs = [LayerJob(lyr, unique_name(safe_name(lyr.name()), used)) for lyr in layers]
+        jobs = [
+            LayerJob(lyr, unique_name(safe_name(lyr.name()), used), dlg.export_field_names(lyr))
+            for lyr in layers
+        ]
 
         params = {
             "jobs": jobs,
@@ -177,6 +179,28 @@ class LocalClipExportPlugin:
             5,
         )
 
+    @staticmethod
+    def _reserve_folder(base_folder, name):
+        """Atomically create a new, unused subfolder and mark it as incomplete.
+
+        os.mkdir() fails if the folder exists, so two QGIS sessions writing to the
+        same shared drive in the same minute can never get the same folder.
+        """
+        suffix = 1
+        while True:
+            folder_name = name if suffix == 1 else "{}_{}".format(name, suffix)
+            out_dir = os.path.join(base_folder, folder_name)
+            try:
+                os.mkdir(out_dir)
+            except FileExistsError:
+                suffix += 1
+                if suffix > 999:
+                    raise OSError("No free folder name for '{}'".format(name))
+                continue
+            write_marker(out_dir, "Export started {} by {}.".format(
+                datetime.now().strftime("%Y-%m-%d %H:%M"), _user_name()))
+            return out_dir
+
     # ----------------------------------------------------- after the task
     def _on_task_finished(self, task, success):
         self.task = None
@@ -184,14 +208,23 @@ class LocalClipExportPlugin:
             self.dialog.set_running(False)
 
         p = task.params
+        out_dir = p["out_dir"]
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         if task.exception:
+            self._mark_incomplete(out_dir, "Export FAILED {} with an unexpected error:\n\n{}".format(
+                stamp, task.exception))
             QMessageBox.critical(
                 self.iface.mainWindow(), PLUGIN_NAME,
-                "The export failed with an unexpected error:\n\n{}".format(task.exception),
+                "The export failed with an unexpected error. The folder is marked as incomplete:"
+                "\n{}\n\n{}".format(out_dir, task.exception),
             )
             return
-        if not success and task.isCanceled():
-            self.iface.messageBar().pushMessage(PLUGIN_NAME, "Export cancelled.", message_level("Warning"), 5)
+        if not success:
+            self._mark_incomplete(out_dir, "Export CANCELLED {}.".format(stamp))
+            self._push_with_folder_button(
+                "Export cancelled – the folder is marked as incomplete: {}".format(out_dir),
+                out_dir, message_level("Warning"), 0,
+            )
             return
 
         project = QgsProject.instance()
@@ -219,7 +252,26 @@ class LocalClipExportPlugin:
                 project.addMapLayer(out_layer, False)
                 group.addLayer(out_layer)
 
+        # Only now is everything written: report first, then remove the marker.
+        if task.write_info_file() and not remove_marker(out_dir):
+            task.errors.append("Could not remove {} – the export is complete".format("INCOMPLETE_EXPORT.txt"))
         self._report(task)
+
+    def _mark_incomplete(self, out_dir, reason):
+        try:
+            write_marker(out_dir, reason)
+        except OSError as e:
+            QgsApplication.messageLog().logMessage(
+                "Could not update the incomplete-export marker in {}: {}".format(out_dir, e),
+                PLUGIN_NAME, message_level("Warning"))
+
+    def _push_with_folder_button(self, text, out_dir, level, duration):
+        bar = self.iface.messageBar()
+        widget = bar.createMessage(PLUGIN_NAME, text)
+        button = QPushButton("Open folder")
+        button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(out_dir)))
+        widget.layout().addWidget(button)
+        bar.pushWidget(widget, level, duration)
 
     @staticmethod
     def _save_style(layer, res):
@@ -251,10 +303,12 @@ class LocalClipExportPlugin:
             for err in task.errors:
                 QgsApplication.messageLog().logMessage(err, PLUGIN_NAME, message_level("Warning"))
 
-        bar = self.iface.messageBar()
-        widget = bar.createMessage(PLUGIN_NAME, text)
-        button = QPushButton("Open folder")
-        out_dir = p["out_dir"]
-        button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(out_dir)))
-        widget.layout().addWidget(button)
-        bar.pushWidget(widget, level, 0 if task.errors else 15)
+        self._push_with_folder_button(text, p["out_dir"], level, 0 if task.errors else 15)
+
+
+def _user_name():
+    import getpass
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001
+        return "unknown user"

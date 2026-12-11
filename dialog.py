@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Main dialog. Built in code (no .ui file) so it behaves the same on Qt5 and Qt6."""
 
+import json
 import os
 from datetime import datetime
 
@@ -23,14 +24,18 @@ from qgis.PyQt.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QRadioButton,
+    QSplitter,
     QVBoxLayout,
+    QWidget,
 )
 
 from .clip_tools import safe_name
-from .compat import enum_value, polygon_layer_filter
+from .compat import enum_value, field_origin_is, polygon_layer_filter
 from .export_task import FORMATS
 
 SETTINGS_PREFIX = "LocalClipExport/"
+# Stored on each layer and therefore saved in the .qgz project file
+EXCLUDED_FIELDS_PROPERTY = "local_clip_export/excluded_fields"
 
 CHECKED = Qt.CheckState.Checked
 UNCHECKED = Qt.CheckState.Unchecked
@@ -48,7 +53,7 @@ class LocalClipExportDialog(QDialog):
         self._name_edited = False
 
         self.setWindowTitle("Local Clip Export")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(720)
         self._build_ui()
         self._load_settings()
         self._connect()
@@ -110,10 +115,41 @@ class LocalClipExportDialog(QDialog):
         self.layer_filter.setClearButtonEnabled(True)
         layers_layout.addWidget(self.layer_filter)
 
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
         self.layer_list = QListWidget()
-        self.layer_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.layer_list.setMinimumHeight(180)
-        layers_layout.addWidget(self.layer_list)
+        self.layer_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.layer_list.setMinimumHeight(200)
+        left_layout.addWidget(self.layer_list)
+        splitter.addWidget(left)
+
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        self.lbl_fields = QLabel("Fields – click a layer")
+        self.lbl_fields.setWordWrap(True)
+        right_layout.addWidget(self.lbl_fields)
+        self.field_list = QListWidget()
+        self.field_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        right_layout.addWidget(self.field_list)
+        field_btn_row = QHBoxLayout()
+        self.btn_fields_all = QPushButton("All fields")
+        self.btn_fields_none = QPushButton("No fields")
+        field_btn_row.addWidget(self.btn_fields_all)
+        field_btn_row.addWidget(self.btn_fields_none)
+        field_btn_row.addStretch(1)
+        right_layout.addLayout(field_btn_row)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        layers_layout.addWidget(splitter)
+
+        self.cb_exclude_hidden = QCheckBox("Never export fields that are hidden in the attribute form")
+        self.cb_exclude_hidden.setToolTip(
+            "Fields with the 'Hidden' widget type are left out of every layer.\n"
+            "Field choices per layer are saved in the QGIS project.")
 
         btn_row = QHBoxLayout()
         self.btn_all = QPushButton("Select all")
@@ -130,6 +166,7 @@ class LocalClipExportDialog(QDialog):
         self.cb_clip_features.setChecked(True)
         self.cb_include_boundary = QCheckBox("Include the clip area as a layer (clip_boundary)")
         self.cb_include_boundary.setChecked(True)
+        layers_layout.addWidget(self.cb_exclude_hidden)
         layers_layout.addWidget(self.cb_clip_features)
         layers_layout.addWidget(self.cb_include_boundary)
         main.addWidget(layers_box)
@@ -191,6 +228,11 @@ class LocalClipExportDialog(QDialog):
         self.btn_all.clicked.connect(lambda: self._set_all_checked(True))
         self.btn_none.clicked.connect(lambda: self._set_all_checked(False))
         self.btn_visible.clicked.connect(self._check_visible)
+        self.layer_list.currentItemChanged.connect(self._show_fields)
+        self.field_list.itemChanged.connect(self._on_field_toggled)
+        self.btn_fields_all.clicked.connect(lambda: self._set_all_fields(True))
+        self.btn_fields_none.clicked.connect(lambda: self._set_all_fields(False))
+        self.cb_exclude_hidden.toggled.connect(self._on_exclude_hidden_toggled)
         self.name_edit.textEdited.connect(self._on_name_edited)
         self.name_edit.textChanged.connect(self._update_preview)
         self.folder_widget.fileChanged.connect(self._update_preview)
@@ -220,6 +262,7 @@ class LocalClipExportDialog(QDialog):
         idx = self.format_combo.findText(s.value(SETTINGS_PREFIX + "format", ""))
         if idx >= 0:
             self.format_combo.setCurrentIndex(idx)
+        self.cb_exclude_hidden.setChecked(s.value(SETTINGS_PREFIX + "exclude_hidden", False, type=bool))
         self.cb_clip_features.setChecked(s.value(SETTINGS_PREFIX + "clip_features", True, type=bool))
         self.cb_include_boundary.setChecked(s.value(SETTINGS_PREFIX + "include_boundary", True, type=bool))
         self.cb_styles.setChecked(s.value(SETTINGS_PREFIX + "styles", True, type=bool))
@@ -231,6 +274,7 @@ class LocalClipExportDialog(QDialog):
         s.setValue(SETTINGS_PREFIX + "buffer", self.buffer_spin.value())
         s.setValue(SETTINGS_PREFIX + "single_gpkg", self.rb_single.isChecked())
         s.setValue(SETTINGS_PREFIX + "format", self.format_combo.currentText())
+        s.setValue(SETTINGS_PREFIX + "exclude_hidden", self.cb_exclude_hidden.isChecked())
         s.setValue(SETTINGS_PREFIX + "clip_features", self.cb_clip_features.isChecked())
         s.setValue(SETTINGS_PREFIX + "include_boundary", self.cb_include_boundary.isChecked())
         s.setValue(SETTINGS_PREFIX + "styles", self.cb_styles.isChecked())
@@ -284,6 +328,8 @@ class LocalClipExportDialog(QDialog):
         for i in range(self.layer_list.count()):
             item = self.layer_list.item(i)
             previously[item.data(USER_ROLE)] = item.checkState()
+        current = self.layer_list.currentItem()
+        current_id = current.data(USER_ROLE) if current is not None else None
 
         self.layer_list.blockSignals(True)
         self.layer_list.clear()
@@ -292,8 +338,9 @@ class LocalClipExportDialog(QDialog):
             layer = node.layer()
             if not isinstance(layer, QgsVectorLayer) or not layer.isSpatial():
                 continue
-            item = QListWidgetItem(layer.name())
+            item = QListWidgetItem()
             item.setData(USER_ROLE, layer.id())
+            self._update_layer_item_text(item, layer)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(previously.get(layer.id(), UNCHECKED))
             item.setToolTip(layer.publicSource())
@@ -301,9 +348,12 @@ class LocalClipExportDialog(QDialog):
             if icon is not None:
                 item.setIcon(icon)
             self.layer_list.addItem(item)
+            if layer.id() == current_id:
+                self.layer_list.setCurrentItem(item)
         self.layer_list.blockSignals(False)
         self._apply_filter(self.layer_filter.text())
         self._update_count()
+        self._show_fields(self.layer_list.currentItem())
 
     @staticmethod
     def _layer_icon(layer):
@@ -353,6 +403,128 @@ class LocalClipExportDialog(QDialog):
                 if layer is not None:
                     layers.append(layer)
         return layers
+
+    # ============================================================== fields
+    @staticmethod
+    def _stored_excluded(layer):
+        raw = layer.customProperty(EXCLUDED_FIELDS_PROPERTY, "")
+        try:
+            names = json.loads(raw) if raw else []
+            return set(n for n in names if isinstance(n, str))
+        except (TypeError, ValueError):
+            return set()
+
+    @staticmethod
+    def _store_excluded(layer, names):
+        if names:
+            layer.setCustomProperty(EXCLUDED_FIELDS_PROPERTY, json.dumps(sorted(names)))
+        else:
+            layer.removeCustomProperty(EXCLUDED_FIELDS_PROPERTY)
+
+    @staticmethod
+    def _is_hidden(layer, index):
+        try:
+            return layer.editorWidgetSetup(index).type() == "Hidden"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def export_field_names(self, layer):
+        """Names of the fields of ``layer`` that will be exported."""
+        excluded = self._stored_excluded(layer)
+        hide = self.cb_exclude_hidden.isChecked()
+        fields = layer.fields()
+        return [
+            fields.at(i).name() for i in range(fields.count())
+            if fields.at(i).name() not in excluded and not (hide and self._is_hidden(layer, i))
+        ]
+
+    def _update_layer_item_text(self, item, layer):
+        n_all = layer.fields().count()
+        n_out = len(self.export_field_names(layer))
+        text = layer.name()
+        if n_out < n_all:
+            text += "   ({} of {} fields)".format(n_out, n_all)
+        item.setText(text)
+
+    def _current_layer(self):
+        item = self.layer_list.currentItem()
+        if item is None:
+            return None, None
+        return item, QgsProject.instance().mapLayer(item.data(USER_ROLE))
+
+    def _show_fields(self, item, *_):
+        self.field_list.blockSignals(True)
+        self.field_list.clear()
+        layer = QgsProject.instance().mapLayer(item.data(USER_ROLE)) if item is not None else None
+        if layer is None:
+            self.lbl_fields.setText("Fields – click a layer")
+            self.field_list.blockSignals(False)
+            return
+        self.lbl_fields.setText("Fields exported from <b>{}</b>".format(layer.name()))
+        excluded = self._stored_excluded(layer)
+        hide = self.cb_exclude_hidden.isChecked()
+        fields = layer.fields()
+        for i in range(fields.count()):
+            field = fields.at(i)
+            notes = []
+            hidden = self._is_hidden(layer, i)
+            if hidden:
+                notes.append("hidden in form")
+            if field_origin_is(fields, i, "Join"):
+                notes.append("joined")
+            elif field_origin_is(fields, i, "Expression"):
+                notes.append("virtual")
+            label = field.name()
+            if field.alias():
+                label += " ({})".format(field.alias())
+            if notes:
+                label += "  – " + ", ".join(notes)
+            fitem = QListWidgetItem(label)
+            fitem.setData(USER_ROLE, field.name())
+            flags = fitem.flags() | Qt.ItemFlag.ItemIsUserCheckable
+            if hide and hidden:
+                flags &= ~Qt.ItemFlag.ItemIsEnabled
+                fitem.setToolTip("Excluded: hidden in the attribute form")
+            fitem.setFlags(flags)
+            included = field.name() not in excluded and not (hide and hidden)
+            fitem.setCheckState(CHECKED if included else UNCHECKED)
+            self.field_list.addItem(fitem)
+        self.field_list.blockSignals(False)
+
+    def _on_field_toggled(self, fitem):
+        item, layer = self._current_layer()
+        if layer is None:
+            return
+        if not (fitem.flags() & Qt.ItemFlag.ItemIsEnabled):
+            return
+        excluded = self._stored_excluded(layer)
+        name = fitem.data(USER_ROLE)
+        if fitem.checkState() == CHECKED:
+            excluded.discard(name)
+        else:
+            excluded.add(name)
+        self._store_excluded(layer, excluded)
+        self._update_layer_item_text(item, layer)
+
+    def _set_all_fields(self, checked):
+        item, layer = self._current_layer()
+        if layer is None:
+            return
+        excluded = set()
+        if not checked:
+            excluded = {f.name() for f in layer.fields()}
+        self._store_excluded(layer, excluded)
+        self._update_layer_item_text(item, layer)
+        self._show_fields(item)
+
+    def _on_exclude_hidden_toggled(self, *_):
+        project = QgsProject.instance()
+        for i in range(self.layer_list.count()):
+            item = self.layer_list.item(i)
+            layer = project.mapLayer(item.data(USER_ROLE))
+            if layer is not None:
+                self._update_layer_item_text(item, layer)
+        self._show_fields(self.layer_list.currentItem())
 
     # ============================================================== naming
     def _on_name_edited(self, text):

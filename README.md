@@ -16,6 +16,12 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
    - *Buffer* – enlarges the clip area by a number of meters. Geographic CRSs are
      buffered in the matching UTM zone, so the distance is always in meters.
 3. **Layers to export** – tick layers (filter box, *Select all / none*, *Visible layers*).
+   - **Fields** – click a layer to see its fields. Untick fields that must not
+     leave QGIS (e.g. owner names). Hidden fields, joined fields and virtual
+     fields are marked. The choice is stored on the layer and saved in the
+     `.qgz` project, so a shared project can carry a fixed list of approved
+     export fields. *Never export fields hidden in the attribute form* removes
+     those fields from every layer.
    - *Clip features at the boundary* – cut geometries; untick to keep whole
      features that intersect the area.
    - *Include the clip area as a layer* – writes `clip_boundary`.
@@ -29,10 +35,24 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
 
 The export runs as a background task (progress and cancel in the task manager).
 
+## Safety on shared drives
+
+- The subfolder is reserved with an atomic `mkdir` before anything is written;
+  if another QGIS session took the same name in the same minute, `_2`, `_3` …
+  is used.
+- `INCOMPLETE_EXPORT.txt` is written into the folder immediately and removed
+  only after all layers, styles and `export_info.txt` are written. If it is
+  still there, the export was cancelled, failed (the reason is in the file) or
+  QGIS was closed during the export.
+- `export_info.txt` lists the exported and excluded fields of every layer.
+
 ## Notes
 
 - Output keeps each layer's own CRS.
 - Clipped line/polygon layers are written as multi-geometries.
+- Every geometry is conformed to the output layer type before writing: curved
+  geometries (MultiSurface, CurvePolygon …) in a linear layer are linearised.
+  Strict formats such as FlatGeobuf would otherwise reject them.
 - A `fid` field that is not an integer primary key in the source is renamed to
   `fid_orig` in GeoPackage output (GeoPackage reserves `fid`).
 - Non-spatial tables are not listed.

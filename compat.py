@@ -64,3 +64,18 @@ def is_integer_field(field):
         except AttributeError:
             pass
     return field.type() in ints
+
+
+# -------------------------------------------------------------- field origin
+def field_origin_is(fields, index, kind):
+    """True if field ``index`` has origin ``kind`` ('Join' or 'Expression')."""
+    origin_enum = getattr(Qgis, "FieldOrigin", None)
+    if origin_enum is not None and hasattr(origin_enum, kind):
+        target = getattr(origin_enum, kind)
+    else:
+        from qgis.core import QgsFields
+        target = getattr(QgsFields, "Origin" + kind)
+    try:
+        return fields.fieldOrigin(index) == target
+    except Exception:  # noqa: BLE001
+        return False

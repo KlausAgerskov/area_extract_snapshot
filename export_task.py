@@ -22,7 +22,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsWkbTypes,
 )
-from .clip_tools import extract_geometry_type
+from .clip_tools import conform_geometry, extract_geometry_type
 from .compat import enum_value, field_type, is_integer_field
 
 FORMATS = {
@@ -57,19 +57,31 @@ def _point_geometry_type():
 class LayerJob:
     """Everything the task needs to know about one layer (captured on the main thread)."""
 
-    def __init__(self, layer, out_name):
+    def __init__(self, layer, out_name, field_names=None):
+        """``field_names``: names of the fields to export (None = all fields)."""
         from qgis.core import QgsVectorLayerFeatureSource
 
         self.layer_id = layer.id()
         self.layer_name = layer.name()
         self.out_name = out_name
         self.source = QgsVectorLayerFeatureSource(layer)
-        self.fields = QgsFields(layer.fields())
+        all_fields = layer.fields()
+        wanted = None if field_names is None else set(field_names)
+        self.attr_indexes = [
+            i for i in range(all_fields.count())
+            if wanted is None or all_fields.at(i).name() in wanted
+        ]
+        self.fields = QgsFields()
+        for i in self.attr_indexes:
+            self.fields.append(QgsField(all_fields.at(i)))
+        self.excluded_fields = [
+            all_fields.at(i).name() for i in range(all_fields.count()) if i not in self.attr_indexes
+        ]
         self.wkb_type = layer.wkbType()
         self.crs = layer.crs()
         self.feature_count = max(layer.featureCount(), 0)
         # Is a field called 'fid' the provider's primary key (e.g. a GeoPackage source)?
-        fid_idx = self.fields.lookupField("fid")
+        fid_idx = all_fields.lookupField("fid")
         try:
             pk = list(layer.dataProvider().pkAttributeIndexes())
         except Exception:
@@ -87,6 +99,7 @@ class ExportTask(QgsTask):
         self.results = []   # dicts: path, layer_name, uri, source_layer_id, display_name, count, driver
         self.errors = []    # strings
         self.exception = None
+        self._gpkg_created = False  # set only once the shared GeoPackage really exists
 
     # ------------------------------------------------------------------ run
     def run(self):
@@ -98,37 +111,39 @@ class ExportTask(QgsTask):
 
     def _run(self):
         p = self.params
+        # The folder is reserved (created) by the plugin before the task starts,
+        # together with the INCOMPLETE_EXPORT.txt marker.
         os.makedirs(p["out_dir"], exist_ok=True)
         jobs = p["jobs"]
         total = len(jobs) + (1 if p["include_boundary"] else 0)
-        gpkg_created = False
         step = 0
 
         if p["include_boundary"]:
-            ok, gpkg_created = self._write_boundary(gpkg_created)
+            self._write_boundary()
             step += 1
             self.setProgress(100.0 * step / total)
 
         for job in jobs:
             if self.isCanceled():
                 return False
-            gpkg_created = self._export_layer(job, gpkg_created, step, total)
+            self._export_layer(job, step, total)
             step += 1
             self.setProgress(100.0 * step / total)
 
-        self._write_info_file()
+        # export_info.txt and removal of the marker happen on the main thread,
+        # after layer styles have been saved (see plugin.py).
         return not self.isCanceled()
 
     # ------------------------------------------------------- path handling
-    def _target(self, out_name, gpkg_created):
-        """Return (path, driver, layer_name, action, gpkg_created)."""
+    def _target(self, out_name):
+        """Return (path, driver, layer_name, action)."""
         p = self.params
         if p["single_gpkg"]:
-            action = _action("CreateOrOverwriteLayer") if gpkg_created else _action("CreateOrOverwriteFile")
-            return p["gpkg_path"], "GPKG", out_name, action, True
+            action = _action("CreateOrOverwriteLayer") if self._gpkg_created else _action("CreateOrOverwriteFile")
+            return p["gpkg_path"], "GPKG", out_name, action
         driver, ext = FORMATS[p["format_label"]]
         path = os.path.join(p["out_dir"], "{}.{}".format(out_name, ext))
-        return path, driver, out_name, _action("CreateOrOverwriteFile"), gpkg_created
+        return path, driver, out_name, _action("CreateOrOverwriteFile")
 
     def _create_writer(self, path, driver, layer_name, action, fields, wkb_type, crs):
         opts = QgsVectorFileWriter.SaveVectorOptions()
@@ -143,6 +158,8 @@ class ExportTask(QgsTask):
             msg = writer.errorMessage()
             del writer
             raise RuntimeError(msg)
+        if self.params["single_gpkg"]:
+            self._gpkg_created = True
         return writer
 
     @staticmethod
@@ -166,9 +183,9 @@ class ExportTask(QgsTask):
         return out
 
     # ------------------------------------------------------------ boundary
-    def _write_boundary(self, gpkg_created):
+    def _write_boundary(self):
         p = self.params
-        path, driver, layer_name, action, gpkg_created = self._target("clip_boundary", gpkg_created)
+        path, driver, layer_name, action = self._target("clip_boundary")
         fields = QgsFields()
         fields.append(QgsField("source", field_type("String")))
         fields.append(QgsField("buffer_m", field_type("Double")))
@@ -179,19 +196,24 @@ class ExportTask(QgsTask):
             writer = self._create_writer(path, driver, layer_name, action, fields, geom.wkbType(), p["clip_crs"])
         except RuntimeError as e:
             self.errors.append("clip_boundary: {}".format(e))
-            return False, gpkg_created
+            return False
         feat = QgsFeature(fields)
         feat.setAttributes([p["clip_description"], float(p["buffer_m"]), p["timestamp"]])
         feat.setGeometry(geom)
-        writer.addFeature(feat)
+        ok = writer.addFeature(feat)
+        writer_error = "" if ok else writer.errorMessage()
         del writer
+        if not ok:
+            self.errors.append("clip_boundary: the clip area could not be written ({})".format(
+                writer_error or "unknown error"))
+            return False
         self._add_result(path, driver, layer_name, None, "clip_boundary", 1)
-        return True, gpkg_created
+        return True
 
     # --------------------------------------------------------------- layer
-    def _export_layer(self, job, gpkg_created, step, total):
+    def _export_layer(self, job, step, total):
         p = self.params
-        path, driver, layer_name, action, gpkg_created = self._target(job.out_name, gpkg_created)
+        path, driver, layer_name, action = self._target(job.out_name)
 
         # Clip geometry in the layer's CRS
         clip = QgsGeometry(p["clip_geom"])
@@ -200,10 +222,10 @@ class ExportTask(QgsTask):
                 clip.transform(QgsCoordinateTransform(p["clip_crs"], job.crs, p["transform_context"]))
             except QgsCsException as e:
                 self.errors.append("{}: could not transform clip area to layer CRS ({})".format(job.layer_name, e))
-                return gpkg_created
+                return
         if clip.isEmpty():
             self.errors.append("{}: clip area is empty in layer CRS".format(job.layer_name))
-            return gpkg_created
+            return
 
         geom_type = QgsWkbTypes.geometryType(job.wkb_type)
         is_point = geom_type == _point_geometry_type()
@@ -218,12 +240,14 @@ class ExportTask(QgsTask):
             writer = self._create_writer(path, driver, layer_name, action, out_fields, out_wkb, job.crs)
         except RuntimeError as e:
             self.errors.append("{}: {}".format(job.layer_name, e))
-            return gpkg_created
+            return
 
         engine = QgsGeometry.createGeometryEngine(clip.constGet())
         engine.prepareGeometry()
 
         request = QgsFeatureRequest().setFilterRect(clip.boundingBox())
+        request.setSubsetOfAttributes(job.attr_indexes)
+        attr_indexes = job.attr_indexes
         written = 0
         failed = 0
         seen = 0
@@ -258,8 +282,10 @@ class ExportTask(QgsTask):
                 if out_geom is None or out_geom.isEmpty():
                     continue
 
+            out_geom = conform_geometry(out_geom, out_wkb)
             out_feat = QgsFeature(out_fields)
-            out_feat.setAttributes(feat.attributes())
+            attrs = feat.attributes()
+            out_feat.setAttributes([attrs[i] for i in attr_indexes])
             out_feat.setGeometry(out_geom)
             if writer.addFeature(out_feat):
                 written += 1
@@ -274,8 +300,8 @@ class ExportTask(QgsTask):
             if writer_error:
                 msg += " ({})".format(writer_error)
             self.errors.append(msg)
-        self._add_result(path, driver, layer_name, job.layer_id, job.layer_name, written)
-        return gpkg_created
+        self._add_result(path, driver, layer_name, job.layer_id, job.layer_name, written,
+                         [f.name() for f in out_fields], job.excluded_fields)
 
     @staticmethod
     def _clip_geometry(geom, clip, geom_type):
@@ -288,7 +314,8 @@ class ExportTask(QgsTask):
         return extract_geometry_type(result, geom_type)
 
     # ------------------------------------------------------------- results
-    def _add_result(self, path, driver, layer_name, source_layer_id, display_name, count):
+    def _add_result(self, path, driver, layer_name, source_layer_id, display_name, count,
+                    fields=None, excluded=None):
         if driver == "GPKG":
             uri = "{}|layername={}".format(path, layer_name)
         else:
@@ -301,9 +328,12 @@ class ExportTask(QgsTask):
             "source_layer_id": source_layer_id,
             "display_name": display_name,
             "count": count,
+            "fields": fields,
+            "excluded": excluded or [],
         })
 
-    def _write_info_file(self):
+    def write_info_file(self):
+        """Write export_info.txt. Called on the main thread when everything is done."""
         p = self.params
         lines = [
             "Local Clip Export",
@@ -318,21 +348,55 @@ class ExportTask(QgsTask):
         ]
         for r in self.results:
             lines.append("  {} -> {} ({} features)".format(r["display_name"], os.path.basename(r["uri"]), r["count"]))
+            if r["fields"] is not None:
+                lines.append("      fields: {}".format(", ".join(r["fields"]) or "(none)"))
+            if r["excluded"]:
+                lines.append("      excluded fields: {}".format(", ".join(r["excluded"])))
         if self.errors:
             lines.append("")
             lines.append("Warnings / errors:")
             lines.extend("  " + e for e in self.errors)
         try:
-            with open(os.path.join(p["out_dir"], "export_info.txt"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(p["out_dir"], INFO_NAME), "w", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
+            return True
         except OSError as e:
-            self.errors.append("Could not write export_info.txt: {}".format(e))
+            self.errors.append("Could not write {}: {}".format(INFO_NAME, e))
+            return False
 
     # ------------------------------------------------------------ finished
     def finished(self, result):
         # Runs on the main thread
         if self.on_finished:
             self.on_finished(self, result)
+
+
+# ------------------------------------------------------------------ marker
+MARKER_NAME = "INCOMPLETE_EXPORT.txt"
+INFO_NAME = "export_info.txt"
+
+
+def write_marker(out_dir, reason):
+    """(Re)write the marker that tells others the folder content is not a complete export."""
+    text = (
+        "THIS EXPORT IS NOT COMPLETE - do not use the data in this folder.\n\n"
+        "{}\n\n"
+        "Local Clip Export removes this file only when all layers, styles and\n"
+        "{} have been written. If it is still here, the export was cancelled,\n"
+        "failed, or QGIS was closed while it was running.\n"
+    ).format(reason, INFO_NAME)
+    with open(os.path.join(out_dir, MARKER_NAME), "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def remove_marker(out_dir):
+    try:
+        os.remove(os.path.join(out_dir, MARKER_NAME))
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def timestamp_now():
