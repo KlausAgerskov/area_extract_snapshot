@@ -169,6 +169,9 @@ class LocalClipExportDialog(QDialog):
         layers_layout.addWidget(self.cb_exclude_hidden)
         layers_layout.addWidget(self.cb_clip_features)
         layers_layout.addWidget(self.cb_include_boundary)
+        self.cb_skip_empty = QCheckBox("Skip layers with no features in the clip area")
+        self.cb_skip_empty.setChecked(True)
+        layers_layout.addWidget(self.cb_skip_empty)
         main.addWidget(layers_box)
 
         # ---- Output
@@ -265,6 +268,7 @@ class LocalClipExportDialog(QDialog):
         self.cb_exclude_hidden.setChecked(s.value(SETTINGS_PREFIX + "exclude_hidden", False, type=bool))
         self.cb_clip_features.setChecked(s.value(SETTINGS_PREFIX + "clip_features", True, type=bool))
         self.cb_include_boundary.setChecked(s.value(SETTINGS_PREFIX + "include_boundary", True, type=bool))
+        self.cb_skip_empty.setChecked(s.value(SETTINGS_PREFIX + "skip_empty", True, type=bool))
         self.cb_styles.setChecked(s.value(SETTINGS_PREFIX + "styles", True, type=bool))
         self.cb_add_to_project.setChecked(s.value(SETTINGS_PREFIX + "add_to_project", False, type=bool))
 
@@ -277,6 +281,7 @@ class LocalClipExportDialog(QDialog):
         s.setValue(SETTINGS_PREFIX + "exclude_hidden", self.cb_exclude_hidden.isChecked())
         s.setValue(SETTINGS_PREFIX + "clip_features", self.cb_clip_features.isChecked())
         s.setValue(SETTINGS_PREFIX + "include_boundary", self.cb_include_boundary.isChecked())
+        s.setValue(SETTINGS_PREFIX + "skip_empty", self.cb_skip_empty.isChecked())
         s.setValue(SETTINGS_PREFIX + "styles", self.cb_styles.isChecked())
         s.setValue(SETTINGS_PREFIX + "add_to_project", self.cb_add_to_project.isChecked())
 

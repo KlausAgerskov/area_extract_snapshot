@@ -26,6 +26,8 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
    - *Clip features at the boundary* – cut geometries; untick to keep whole
      features that intersect the area.
    - *Include the clip area as a layer* – writes `clip_boundary`.
+   - *Skip layers with no features in the clip area* – such layers get no file
+     or GeoPackage table; they are listed in `export_info.txt`.
 4. **Output** – choose a folder and a name. A subfolder
    `<name>_<YYYY-MM-DD_HHMM>` is created containing
    - one GeoPackage `<subfolder>.gpkg` with all layers, **or**

@@ -98,6 +98,7 @@ class ExportTask(QgsTask):
         self.on_finished = on_finished
         self.results = []   # dicts: path, layer_name, uri, source_layer_id, display_name, count, driver
         self.errors = []    # strings
+        self.skipped = []   # names of layers without features in the clip area
         self.exception = None
         self._gpkg_created = False  # set only once the shared GeoPackage really exists
 
@@ -251,11 +252,17 @@ class ExportTask(QgsTask):
             out_wkb = job.wkb_type
 
         out_fields = self._output_fields(job.fields, driver, job.fid_is_pk)
-        try:
-            writer = self._create_writer(path, driver, layer_name, action, out_fields, out_wkb, job.crs)
-        except RuntimeError as e:
-            self.errors.append("{}: {}".format(job.layer_name, e))
-            return
+
+        # The writer is created lazily on the first feature, so layers without
+        # features in the clip area leave no file / GeoPackage table behind.
+        writer = None
+
+        def open_writer():
+            try:
+                return self._create_writer(path, driver, layer_name, action, out_fields, out_wkb, job.crs)
+            except RuntimeError as e:
+                self.errors.append("{}: {}".format(job.layer_name, e))
+                return None
 
         engine = QgsGeometry.createGeometryEngine(clip.constGet())
         engine.prepareGeometry()
@@ -302,10 +309,26 @@ class ExportTask(QgsTask):
             attrs = feat.attributes()
             out_feat.setAttributes([attrs[i] for i in attr_indexes])
             out_feat.setGeometry(out_geom)
+            if writer is None:
+                writer = open_writer()
+                if writer is None:
+                    return
             if writer.addFeature(out_feat):
                 written += 1
             else:
                 failed += 1
+
+        if self.isCanceled():
+            del writer
+            return
+
+        if writer is None:
+            if p.get("skip_empty", False):
+                self.skipped.append(job.layer_name)
+                return
+            writer = open_writer()  # write an empty layer
+            if writer is None:
+                return
 
         writer_error = writer.errorMessage() if failed else ""
         del writer  # flush + close
@@ -367,6 +390,10 @@ class ExportTask(QgsTask):
                 lines.append("      fields: {}".format(", ".join(r["fields"]) or "(none)"))
             if r["excluded"]:
                 lines.append("      excluded fields: {}".format(", ".join(r["excluded"])))
+        if self.skipped:
+            lines.append("")
+            lines.append("Not saved – no features in the clip area:")
+            lines.extend("  " + name for name in self.skipped)
         if self.errors:
             lines.append("")
             lines.append("Warnings / errors:")

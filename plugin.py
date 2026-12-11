@@ -164,6 +164,7 @@ class LocalClipExportPlugin:
             "buffer_m": dlg.buffer_spin.value(),
             "clip_features": dlg.cb_clip_features.isChecked(),
             "include_boundary": dlg.cb_include_boundary.isChecked(),
+            "skip_empty": dlg.cb_skip_empty.isChecked(),
             "transform_context": QgsProject.instance().transformContext(),
             "timestamp": now.strftime("%Y-%m-%d %H:%M"),
             # used on the main thread when the task has finished
@@ -300,6 +301,8 @@ class LocalClipExportPlugin:
         n_layers = len([r for r in task.results if r["source_layer_id"]])
         n_feats = sum(r["count"] for r in task.results if r["source_layer_id"])
         text = "{} layer(s), {} feature(s) saved in {}".format(n_layers, n_feats, p["out_dir"])
+        if task.skipped:
+            text += " – {} layer(s) without features in the clip area not saved".format(len(task.skipped))
         level = message_level("Success")
         if task.errors:
             text += " – with {} warning(s), see export_info.txt / log".format(len(task.errors))
