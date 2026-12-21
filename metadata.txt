@@ -10,13 +10,14 @@ about=Adds one button to QGIS that creates a local copy of the vector layers you
     Features can be cut at the boundary or kept whole when they intersect.
     Output: a new subfolder named "<name>_<date>_<time>" (e.g. Area_2026-dec-21_1313) in a folder of your choice, containing either one GeoPackage with all layers or one file per layer (GeoPackage, Shapefile, FlatGeobuf, GeoJSON). You choose which fields are exported (per layer, saved in the project). Layer styles are copied, the clip area can be saved as a layer, and an export_info.txt documents what was exported.
     The export runs as a background task and can be cancelled. Works with QGIS 3 (Qt5) and QGIS 4 (Qt6).
-version=0.7.0
+version=0.7.1
 author=Klaus
 email=klaua@nst.dk
 repository=https://github.com/KlausAgerskov/area_extract_snapshot
 tracker=https://github.com/KlausAgerskov/area_extract_snapshot/issues
 homepage=https://github.com/KlausAgerskov/area_extract_snapshot/wiki
-changelog=0.7.0 - Dates use month abbreviations (2026-dec-21) in folder names, export_info.txt and markers to avoid day/month mix-ups. New Help button and menu entry showing the user guide inside QGIS.
+changelog= 0.7.1 - Change Experimental status from True to False
+    0.7.0 - Dates use month abbreviations (2026-dec-21) in folder names, export_info.txt and markers to avoid day/month mix-ups. New Help button and menu entry showing the user guide inside QGIS.
     0.6.0 - Renamed from "Local Clip Export" to "Area Extract Snapshot". Settings and per-layer field choices saved under the old name are taken over.
     0.5.1 - Exported layers added to the project are collapsed in the layer tree.
     0.5.0 - Web-service layers (ArcGIS REST, WFS …): network errors logged by QGIS while reading a layer are detected; the layer is read again (up to 3 attempts). If requests still fail the export is reported as INCOMPLETE and the INCOMPLETE_EXPORT.txt marker is kept.
