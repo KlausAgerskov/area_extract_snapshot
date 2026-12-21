@@ -273,7 +273,7 @@ class AreaExtractSnapshotPlugin:
         # unless features are known to be missing (server errors).
         info_ok = task.write_info_file()
         if task.incomplete:
-            self._mark_incomplete(out_dir, "Export finished {} but data is MISSING because of server errors:\n\n{}"
+            self._mark_incomplete(out_dir, "Export finished {} but data is MISSING:\n\n{}"
                                   "\n\nSee export_info.txt. Run the export again.".format(
                                       format_stamp(datetime.now()), "\n".join(task.incomplete)))
         elif info_ok and not remove_marker(out_dir):
@@ -324,7 +324,7 @@ class AreaExtractSnapshotPlugin:
             text += " – {} layer(s) without features in the clip area not saved".format(len(task.skipped))
         level = message_level("Success")
         if task.incomplete:
-            text = "INCOMPLETE export – {} layer(s) are missing features because of server errors. {}".format(
+            text = "INCOMPLETE export – data is missing ({} problem(s), see export_info.txt). {}".format(
                 len(task.incomplete), text)
             level = message_level("Critical")
             for err in task.errors:

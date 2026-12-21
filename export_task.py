@@ -168,6 +168,11 @@ class ExportTask(QgsTask):
         # after layer styles have been saved (see plugin.py).
         return not self.isCanceled()
 
+    def _data_loss(self, reason):
+        """Record an error that means data is missing: the export is INCOMPLETE."""
+        self.errors.append(reason)
+        self.incomplete.append(reason)
+
     # ------------------------------------------------ network error handling
     def _on_log_message(self, message, tag="", level=None):
         url = self._watch_url
@@ -189,6 +194,7 @@ class ExportTask(QgsTask):
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 mark = len(self._net_errors)
                 n_results, n_skipped, n_errors = len(self.results), len(self.skipped), len(self.errors)
+                n_incomplete = len(self.incomplete)
                 self._export_layer(job, step, total)
                 failed_requests = len(self._net_errors) - mark
                 if failed_requests == 0 or self.isCanceled():
@@ -200,6 +206,7 @@ class ExportTask(QgsTask):
                     del self.results[n_results:]
                     del self.skipped[n_skipped:]
                     del self.errors[n_errors:]
+                    del self.incomplete[n_incomplete:]
                     for _ in range(RETRY_PAUSE_S * 10 * attempt):
                         if self.isCanceled():
                             return
@@ -207,8 +214,7 @@ class ExportTask(QgsTask):
                 else:
                     reason = ("{}: {} request(s) to the server failed in the last of {} attempts – "
                               "features are MISSING from this layer".format(job.layer_name, failed_requests, MAX_ATTEMPTS))
-                    self.errors.append(reason)
-                    self.incomplete.append(reason)
+                    self._data_loss(reason)
         finally:
             self._watch_url = None
 
@@ -288,7 +294,7 @@ class ExportTask(QgsTask):
         try:
             writer = self._create_writer(path, driver, layer_name, action, fields, geom.wkbType(), p["clip_crs"])
         except RuntimeError as e:
-            self.errors.append("clip_boundary: {}".format(e))
+            self._data_loss("clip_boundary: {}".format(e))
             return False
         feat = QgsFeature(fields)
         feat.setAttributes([p["clip_description"], float(p["buffer_m"]), p["timestamp"]])
@@ -297,7 +303,7 @@ class ExportTask(QgsTask):
         writer_error = "" if ok else writer.errorMessage()
         del writer
         if not ok:
-            self.errors.append("clip_boundary: the clip area could not be written ({})".format(
+            self._data_loss("clip_boundary: the clip area could not be written ({})".format(
                 writer_error or "unknown error"))
             return False
         self._add_result(path, driver, layer_name, None, "clip_boundary", 1)
@@ -314,10 +320,10 @@ class ExportTask(QgsTask):
             try:
                 clip.transform(QgsCoordinateTransform(p["clip_crs"], job.crs, p["transform_context"]))
             except QgsCsException as e:
-                self.errors.append("{}: could not transform clip area to layer CRS ({})".format(job.layer_name, e))
+                self._data_loss("{}: could not transform clip area to layer CRS ({}) – layer not exported".format(job.layer_name, e))
                 return
         if clip.isEmpty():
-            self.errors.append("{}: clip area is empty in layer CRS".format(job.layer_name))
+            self._data_loss("{}: clip area is empty in layer CRS – layer not exported".format(job.layer_name))
             return
 
         geom_type = QgsWkbTypes.geometryType(job.wkb_type)
@@ -338,7 +344,7 @@ class ExportTask(QgsTask):
             try:
                 return self._create_writer(path, driver, layer_name, action, out_fields, out_wkb, job.crs)
             except RuntimeError as e:
-                self.errors.append("{}: {}".format(job.layer_name, e))
+                self._data_loss("{}: could not create output ({}) – layer not exported".format(job.layer_name, e))
                 return None
 
         engine = QgsGeometry.createGeometryEngine(clip.constGet())
@@ -349,6 +355,7 @@ class ExportTask(QgsTask):
         attr_indexes = job.attr_indexes
         written = 0
         failed = 0
+        last_error = ""
         seen = 0
         for feat in job.source.getFeatures(request):
             seen += 1
@@ -371,9 +378,13 @@ class ExportTask(QgsTask):
                     if geom.isMultipart() and not engine.contains(geom.constGet()):
                         out_geom = geom.intersection(clip)
                 elif not engine.contains(geom.constGet()):
-                    out_geom = self._clip_geometry(geom, clip, geom_type)
-                    if out_geom is None:
+                    out_geom, clip_error = self._clip_geometry(geom, clip, geom_type)
+                    if clip_error:
                         failed += 1
+                        last_error = clip_error
+                        continue
+                    if out_geom is None:
+                        # Only touches the clip area (shared edge/corner): nothing to keep
                         continue
                 else:
                     out_geom = QgsGeometry(geom)
@@ -394,12 +405,18 @@ class ExportTask(QgsTask):
                 written += 1
             else:
                 failed += 1
+                last_error = writer.errorMessage() or last_error
 
         if self.isCanceled():
             del writer
             return
 
         if writer is None:
+            if failed:
+                # Nothing could be written – this is not "no features in the clip area"
+                self._data_loss("{}: {} feature(s) could not be clipped ({}) – layer not exported".format(
+                    job.layer_name, failed, last_error or "unknown error"))
+                return
             if p.get("skip_empty", False):
                 self.skipped.append(job.layer_name)
                 return
@@ -411,22 +428,35 @@ class ExportTask(QgsTask):
         del writer  # flush + close
 
         if failed:
-            msg = "{}: {} feature(s) could not be written".format(job.layer_name, failed)
-            if writer_error:
-                msg += " ({})".format(writer_error)
-            self.errors.append(msg)
+            msg = "{}: {} feature(s) could not be clipped or written – they are MISSING".format(job.layer_name, failed)
+            detail = writer_error or last_error
+            if detail:
+                msg += " ({})".format(detail)
+            self._data_loss(msg)
         self._add_result(path, driver, layer_name, job.layer_id, job.layer_name, written,
                          [f.name() for f in out_fields], job.excluded_fields)
 
     @staticmethod
     def _clip_geometry(geom, clip, geom_type):
+        """Return (geometry, error).
+
+        geometry is None without an error when the feature only touches the clip
+        area (the intersection is a line or point on the boundary) – that is not
+        a failure. An error text is returned only when the intersection failed.
+        """
         result = geom.intersection(clip)
-        if result is None or result.isEmpty():
+        error = result.lastError() if result is not None else "intersection failed"
+        if error:
             # Invalid input geometries are a classic reason for failing intersections
             fixed = geom.makeValid()
             if fixed is not None and not fixed.isEmpty():
                 result = fixed.intersection(clip)
-        return extract_geometry_type(result, geom_type)
+                error = result.lastError() if result is not None else "intersection failed"
+        if error:
+            return None, error
+        if result.isEmpty():
+            return None, None
+        return extract_geometry_type(result, geom_type), None
 
     # ------------------------------------------------------------- results
     def _add_result(self, path, driver, layer_name, source_layer_id, display_name, count,
@@ -469,7 +499,7 @@ class ExportTask(QgsTask):
                 lines.append("      excluded fields: {}".format(", ".join(r["excluded"])))
         if self.incomplete:
             lines.append("")
-            lines.append("INCOMPLETE – server errors, features are missing:")
+            lines.append("INCOMPLETE – data is missing:")
             lines.extend("  " + r for r in self.incomplete)
         if self.retries:
             lines.append("")

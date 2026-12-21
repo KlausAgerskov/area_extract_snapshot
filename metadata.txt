@@ -2,7 +2,6 @@
 name=Area Extract Snapshot
 qgisMinimumVersion=3.22
 qgisMaximumVersion=4.99
-supportsQt6=True
 description=Save a local, clipped copy of selected vector layers – clip by polygon (selection aware), with optional buffer, or by the map canvas extent.
 about=Adds one button to QGIS that creates a local copy of the vector layers you tick, limited to a project area. Useful when large analyses on remote/heavy data sources (PostGIS, WFS, ArcGIS Feature Services, large files) should run on a small local extract instead.
 
@@ -10,13 +9,14 @@ about=Adds one button to QGIS that creates a local copy of the vector layers you
     Features can be cut at the boundary or kept whole when they intersect.
     Output: a new subfolder named "<name>_<date>_<time>" (e.g. Area_2026-dec-21_1313) in a folder of your choice, containing either one GeoPackage with all layers or one file per layer (GeoPackage, Shapefile, FlatGeobuf, GeoJSON). You choose which fields are exported (per layer, saved in the project). Layer styles are copied, the clip area can be saved as a layer, and an export_info.txt documents what was exported.
     The export runs as a background task and can be cancelled. Works with QGIS 3 (Qt5) and QGIS 4 (Qt6).
-version=0.7.1
+version=0.7.2
 author=Klaus
 email=klaua@nst.dk
 repository=https://github.com/KlausAgerskov/area_extract_snapshot
 tracker=https://github.com/KlausAgerskov/area_extract_snapshot/issues
 homepage=https://github.com/KlausAgerskov/area_extract_snapshot/wiki
-changelog= 0.7.1 - Change Experimental status from True to False
+changelog=0.7.2 - Fix: features that only touch the clip area (shared edge or corner) were counted as write errors. Features that cannot be clipped or written, and layers that cannot be created, now mark the export as INCOMPLETE (INCOMPLETE_EXPORT.txt is kept). Help explains that unticked fields are remembered, so new source fields are exported. License: GPLv3.
+    0.7.1 - Change Experimental status from True to False
     0.7.0 - Dates use month abbreviations (2026-dec-21) in folder names, export_info.txt and markers to avoid day/month mix-ups. New Help button and menu entry showing the user guide inside QGIS.
     0.6.0 - Renamed from "Local Clip Export" to "Area Extract Snapshot". Settings and per-layer field choices saved under the old name are taken over.
     0.5.1 - Exported layers added to the project are collapsed in the layer tree.

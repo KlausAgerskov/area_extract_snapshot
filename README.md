@@ -21,10 +21,14 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
 3. **Layers to export** – tick layers (filter box, *Select all / none*, *Visible layers*).
    - **Fields** – click a layer to see its fields. Untick fields that must not
      leave QGIS (e.g. owner names). Hidden fields, joined fields and virtual
-     fields are marked. The choice is stored on the layer and saved in the
-     `.qgz` project, so a shared project can carry a fixed list of approved
-     export fields. *Never export fields hidden in the attribute form* removes
-     those fields from every layer.
+     fields are marked. *Never export fields hidden in the attribute form*
+     removes those fields from every layer.
+
+     The plugin remembers the fields you **untick** (stored on the layer and
+     saved in the `.qgz` project) – not the fields you keep. **New fields that
+     are added to the source layer later are therefore exported
+     automatically.** Before an external delivery, check the field list – and
+     `export_info.txt` afterwards – especially if the source may have changed.
    - *Clip features at the boundary* – cut geometries; untick to keep whole
      features that intersect the area.
    - *Include the clip area as a layer* – writes `clip_boundary`.
@@ -53,9 +57,10 @@ The export runs as a background task (progress and cancel in the task manager).
   if another QGIS session took the same name in the same minute, `_2`, `_3` …
   is used.
 - `INCOMPLETE_EXPORT.txt` is written into the folder immediately and removed
-  only after all layers, styles and `export_info.txt` are written. If it is
-  still there, the export was cancelled, failed (the reason is in the file) or
-  QGIS was closed during the export.
+  only after all layers, styles and `export_info.txt` are written and no data
+  is missing. If it is still there, the export was cancelled, failed, features
+  could not be clipped or written, a web service failed (the reason is in the
+  file) – or QGIS was closed during the export.
 - `export_info.txt` lists the exported and excluded fields of every layer.
 
 ## Web-service layers (ArcGIS REST, WFS …)
@@ -73,6 +78,8 @@ reported as **INCOMPLETE**, the affected layers are listed in
 
 - Output keeps each layer's own CRS.
 - Clipped line/polygon layers are written as multi-geometries.
+- Features that only touch the clip area (a shared edge or corner) are not
+  exported – they have no part inside the area.
 - Every geometry is conformed to the output layer type before writing: curved
   geometries (MultiSurface, CurvePolygon …) in a linear layer are linearised.
   Strict formats such as FlatGeobuf would otherwise reject them.
@@ -82,4 +89,4 @@ reported as **INCOMPLETE**, the affected layers are listed in
 
 ## License
 
-GPL v2 or later – see `LICENSE`.
+GNU General Public License v3 – see `LICENSE`.
