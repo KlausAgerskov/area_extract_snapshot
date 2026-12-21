@@ -150,3 +150,16 @@ def conform_geometry(geom, target_wkb):
         out = QgsGeometry(out)
         out.convertToSingleType()
     return out
+
+
+# Fixed English month abbreviations: unambiguous (12 -> dec) and independent of
+# the computer's locale (strftime("%b") would vary between machines).
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def format_stamp(when, for_folder=False):
+    """'2026-dec-21 13:13', or '2026-dec-21_1313' for folder names."""
+    date = "{:04d}-{}-{:02d}".format(when.year, MONTHS[when.month - 1], when.day)
+    if for_folder:
+        return "{}_{:02d}{:02d}".format(date, when.hour, when.minute)
+    return "{} {:02d}:{:02d}".format(date, when.hour, when.minute)

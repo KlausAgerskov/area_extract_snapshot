@@ -8,7 +8,9 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
 
 ## Usage
 
-1. Click the toolbar button (or *Vector ▸ Area Extract Snapshot*).
+1. Click the toolbar button (or *Vector ▸ Area Extract Snapshot ▸ Create area
+   snapshot…*). This guide can be opened any time with the **Help** button in
+   the dialog or *Vector ▸ Area Extract Snapshot ▸ Help*.
 2. **Clip area**
    - *Polygon layer* – the active layer in the Layers panel is preselected
      when it is a polygon layer. If the layer has selected features, only those are used
@@ -29,7 +31,8 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
    - *Skip layers with no features in the clip area* – such layers get no file
      or GeoPackage table; they are listed in `export_info.txt`.
 4. **Output** – choose a folder and a name. A subfolder
-   `<name>_<YYYY-MM-DD_HHMM>` is created containing
+   `<name>_<YYYY-mon-DD_HHMM>` – e.g. `Projektomraade_2026-dec-21_1313` – is
+   created containing
    - one GeoPackage `<subfolder>.gpkg` with all layers, **or**
    - one file per layer (GeoPackage, Shapefile, FlatGeobuf or GeoJSON),
    - `export_info.txt` describing clip area, buffer, layers and feature counts.

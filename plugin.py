@@ -23,9 +23,10 @@ try:  # Qt5 (and QGIS' Qt6 shim)
 except ImportError:  # Qt6: QAction lives in QtGui
     from qgis.PyQt.QtGui import QAction
 
-from .clip_tools import buffer_in_meters, make_valid, safe_name, union_of_features, unique_name
+from .clip_tools import buffer_in_meters, format_stamp, make_valid, safe_name, union_of_features, unique_name
 from .compat import enum_value, message_level
 from .dialog import AreaExtractSnapshotDialog
+from .help import close_help, show_help
 from .export_task import ExportTask, LayerJob, remove_marker, write_marker
 
 PLUGIN_NAME = "Area Extract Snapshot"
@@ -49,6 +50,11 @@ class AreaExtractSnapshotPlugin:
         self.iface.addToolBarIcon(self.action)
         self.iface.addPluginToVectorMenu("&" + PLUGIN_NAME, self.action)
 
+        self.help_action = QAction(QIcon(os.path.join(self.plugin_dir, "icon.svg")), "Help", self.iface.mainWindow())
+        self.help_action.setObjectName("AreaExtractSnapshotHelpAction")
+        self.help_action.triggered.connect(lambda: show_help(self.iface.mainWindow()))
+        self.iface.addPluginToVectorMenu("&" + PLUGIN_NAME, self.help_action)
+
     def unload(self):
         if self.task is not None:
             try:
@@ -62,6 +68,11 @@ class AreaExtractSnapshotPlugin:
             self.dialog = None
         if self.action is not None:
             self.iface.removePluginVectorMenu("&" + PLUGIN_NAME, self.action)
+            if getattr(self, "help_action", None) is not None:
+                self.iface.removePluginVectorMenu("&" + PLUGIN_NAME, self.help_action)
+                self.help_action.deleteLater()
+                self.help_action = None
+            close_help()
             self.iface.removeToolBarIcon(self.action)
             self.action.deleteLater()
             self.action = None
@@ -166,7 +177,7 @@ class AreaExtractSnapshotPlugin:
             "include_boundary": dlg.cb_include_boundary.isChecked(),
             "skip_empty": dlg.cb_skip_empty.isChecked(),
             "transform_context": QgsProject.instance().transformContext(),
-            "timestamp": now.strftime("%Y-%m-%d %H:%M"),
+            "timestamp": format_stamp(now),
             # used on the main thread when the task has finished
             "save_styles": dlg.cb_styles.isChecked(),
             "add_to_project": dlg.cb_add_to_project.isChecked(),
@@ -202,7 +213,7 @@ class AreaExtractSnapshotPlugin:
                     raise OSError("No free folder name for '{}'".format(name))
                 continue
             write_marker(out_dir, "Export started {} by {}.".format(
-                datetime.now().strftime("%Y-%m-%d %H:%M"), _user_name()))
+                format_stamp(datetime.now()), _user_name()))
             return out_dir
 
     # ----------------------------------------------------- after the task
@@ -213,7 +224,7 @@ class AreaExtractSnapshotPlugin:
 
         p = task.params
         out_dir = p["out_dir"]
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        stamp = format_stamp(datetime.now())
         if task.exception:
             self._mark_incomplete(out_dir, "Export FAILED {} with an unexpected error:\n\n{}".format(
                 stamp, task.exception))
@@ -264,7 +275,7 @@ class AreaExtractSnapshotPlugin:
         if task.incomplete:
             self._mark_incomplete(out_dir, "Export finished {} but data is MISSING because of server errors:\n\n{}"
                                   "\n\nSee export_info.txt. Run the export again.".format(
-                                      datetime.now().strftime("%Y-%m-%d %H:%M"), "\n".join(task.incomplete)))
+                                      format_stamp(datetime.now()), "\n".join(task.incomplete)))
         elif info_ok and not remove_marker(out_dir):
             task.errors.append("Could not remove {} – the export is complete".format("INCOMPLETE_EXPORT.txt"))
         self._report(task)

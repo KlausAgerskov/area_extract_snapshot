@@ -29,9 +29,10 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from .clip_tools import safe_name
+from .clip_tools import format_stamp, safe_name
 from .compat import enum_value, field_origin_is, is_polygon_layer, polygon_layer_filter
 from .export_task import FORMATS
+from .help import show_help
 
 SETTINGS_PREFIX = "AreaExtractSnapshot/"
 # Stored on each layer and therefore saved in the .qgz project file
@@ -233,7 +234,8 @@ class AreaExtractSnapshotDialog(QDialog):
         main.addWidget(out_box)
 
         # ---- Buttons
-        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        self.button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Help | QDialogButtonBox.StandardButton.Close)
         self.btn_run = self.button_box.addButton("Export", QDialogButtonBox.ButtonRole.AcceptRole)
         main.addWidget(self.button_box)
 
@@ -255,6 +257,7 @@ class AreaExtractSnapshotDialog(QDialog):
         self.name_edit.textChanged.connect(self._update_preview)
         self.folder_widget.fileChanged.connect(self._update_preview)
         self.button_box.rejected.connect(self.close)
+        self.button_box.helpRequested.connect(lambda: show_help(self))
         self.btn_run.clicked.connect(self._on_run)
 
         project = QgsProject.instance()
@@ -589,7 +592,7 @@ class AreaExtractSnapshotDialog(QDialog):
 
     def subfolder_name(self, when=None):
         when = when or datetime.now()
-        return "{}_{}".format(safe_name(self.name_edit.text(), "extract"), when.strftime("%Y-%m-%d_%H%M"))
+        return "{}_{}".format(safe_name(self.name_edit.text(), "extract"), format_stamp(when, for_folder=True))
 
     def _update_preview(self, *_):
         folder = self.folder_widget.filePath() or "…"

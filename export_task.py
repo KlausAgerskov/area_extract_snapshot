@@ -28,7 +28,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import Qt
 
-from .clip_tools import conform_geometry, extract_geometry_type
+from .clip_tools import conform_geometry, extract_geometry_type, format_stamp
 from .compat import enum_value, field_type, is_integer_field
 
 FORMATS = {
@@ -528,4 +528,4 @@ def remove_marker(out_dir):
 
 
 def timestamp_now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+    return format_stamp(datetime.now())
