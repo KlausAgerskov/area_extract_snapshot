@@ -451,7 +451,7 @@ class ExportTask(QgsTask):
         """Write export_info.txt. Called on the main thread when everything is done."""
         p = self.params
         lines = [
-            "Local Clip Export",
+            "Area Extract Snapshot",
             "Created: {}".format(p["timestamp"]),
             "Clip area: {}".format(p["clip_description"]),
             "Clip CRS: {}".format(p["clip_crs"].authid()),
@@ -509,7 +509,7 @@ def write_marker(out_dir, reason):
     text = (
         "THIS EXPORT IS NOT COMPLETE - do not use the data in this folder.\n\n"
         "{}\n\n"
-        "Local Clip Export removes this file only when all layers, styles and\n"
+        "Area Extract Snapshot removes this file only when all layers, styles and\n"
         "{} have been written. If it is still here, the export was cancelled,\n"
         "failed, or QGIS was closed while it was running.\n"
     ).format(reason, INFO_NAME)

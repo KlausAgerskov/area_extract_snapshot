@@ -25,13 +25,13 @@ except ImportError:  # Qt6: QAction lives in QtGui
 
 from .clip_tools import buffer_in_meters, make_valid, safe_name, union_of_features, unique_name
 from .compat import enum_value, message_level
-from .dialog import LocalClipExportDialog
+from .dialog import AreaExtractSnapshotDialog
 from .export_task import ExportTask, LayerJob, remove_marker, write_marker
 
-PLUGIN_NAME = "Local Clip Export"
+PLUGIN_NAME = "Area Extract Snapshot"
 
 
-class LocalClipExportPlugin:
+class AreaExtractSnapshotPlugin:
     def __init__(self, iface):
         self.iface = iface
         self.plugin_dir = os.path.dirname(__file__)
@@ -42,8 +42,8 @@ class LocalClipExportPlugin:
     # ------------------------------------------------------------ QGIS API
     def initGui(self):  # noqa: N802
         icon = QIcon(os.path.join(self.plugin_dir, "icon.svg"))
-        self.action = QAction(icon, "Clip and export layers…", self.iface.mainWindow())
-        self.action.setObjectName("LocalClipExportAction")
+        self.action = QAction(icon, "Create area snapshot…", self.iface.mainWindow())
+        self.action.setObjectName("AreaExtractSnapshotAction")
         self.action.setToolTip("Save a local, clipped copy of selected vector layers")
         self.action.triggered.connect(self.show_dialog)
         self.iface.addToolBarIcon(self.action)
@@ -69,7 +69,7 @@ class LocalClipExportPlugin:
     # -------------------------------------------------------------- dialog
     def show_dialog(self):
         if self.dialog is None:
-            self.dialog = LocalClipExportDialog(self.iface, self.run_export)
+            self.dialog = AreaExtractSnapshotDialog(self.iface, self.run_export)
         self.dialog.use_clip_layer(self.iface.activeLayer())
         self.dialog.show()
         self.dialog.raise_()
@@ -294,9 +294,9 @@ class LocalClipExportPlugin:
                 if hasattr(layer, "saveStyleToDatabaseV2"):
                     # QGIS >= 3.40: returns (SaveStyleResults, message)
                     result = layer.saveStyleToDatabaseV2(
-                        name, "Copied by Local Clip Export", True, "", style_categories())
+                        name, "Copied by Area Extract Snapshot", True, "", style_categories())
                     return (result[-1] if isinstance(result, tuple) else "") or ""
-                return layer.saveStyleToDatabase(name, "Copied by Local Clip Export", True, "") or ""
+                return layer.saveStyleToDatabase(name, "Copied by Area Extract Snapshot", True, "") or ""
             except Exception as e:  # noqa: BLE001
                 return str(e)
         qml = os.path.splitext(res["path"])[0] + ".qml"

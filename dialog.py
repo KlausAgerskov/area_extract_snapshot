@@ -33,16 +33,30 @@ from .clip_tools import safe_name
 from .compat import enum_value, field_origin_is, is_polygon_layer, polygon_layer_filter
 from .export_task import FORMATS
 
-SETTINGS_PREFIX = "LocalClipExport/"
+SETTINGS_PREFIX = "AreaExtractSnapshot/"
 # Stored on each layer and therefore saved in the .qgz project file
-EXCLUDED_FIELDS_PROPERTY = "local_clip_export/excluded_fields"
+EXCLUDED_FIELDS_PROPERTY = "area_extract_snapshot/excluded_fields"
+# Names used before the plugin was renamed (read once, then migrated)
+OLD_SETTINGS_PREFIX = "LocalClipExport/"
+OLD_EXCLUDED_FIELDS_PROPERTY = "local_clip_export/excluded_fields"
+
+
+def migrate_old_settings():
+    """Copy settings saved under the plugin's former name 'Local Clip Export'."""
+    s = QgsSettings()
+    for key in s.allKeys():
+        if key.startswith(OLD_SETTINGS_PREFIX):
+            new_key = SETTINGS_PREFIX + key[len(OLD_SETTINGS_PREFIX):]
+            if not s.contains(new_key):
+                s.setValue(new_key, s.value(key))
+            s.remove(key)
 
 CHECKED = Qt.CheckState.Checked
 UNCHECKED = Qt.CheckState.Unchecked
 USER_ROLE = Qt.ItemDataRole.UserRole
 
 
-class LocalClipExportDialog(QDialog):
+class AreaExtractSnapshotDialog(QDialog):
     """Collects all user choices. The plugin class does the actual work."""
 
     def __init__(self, iface, run_callback, parent=None):
@@ -52,9 +66,10 @@ class LocalClipExportDialog(QDialog):
         self._clip_layer = None
         self._name_edited = False
 
-        self.setWindowTitle("Local Clip Export")
+        self.setWindowTitle("Area Extract Snapshot")
         self.setMinimumWidth(720)
         self._build_ui()
+        migrate_old_settings()
         self._load_settings()
         self._connect()
         self._on_clip_layer_changed(self.clip_layer_combo.currentLayer())
@@ -420,6 +435,8 @@ class LocalClipExportDialog(QDialog):
     @staticmethod
     def _stored_excluded(layer):
         raw = layer.customProperty(EXCLUDED_FIELDS_PROPERTY, "")
+        if not raw:  # saved by the plugin under its former name
+            raw = layer.customProperty(OLD_EXCLUDED_FIELDS_PROPERTY, "")
         try:
             names = json.loads(raw) if raw else []
             return set(n for n in names if isinstance(n, str))
@@ -428,6 +445,7 @@ class LocalClipExportDialog(QDialog):
 
     @staticmethod
     def _store_excluded(layer, names):
+        layer.removeCustomProperty(OLD_EXCLUDED_FIELDS_PROPERTY)
         if names:
             layer.setCustomProperty(EXCLUDED_FIELDS_PROPERTY, json.dumps(sorted(names)))
         else:

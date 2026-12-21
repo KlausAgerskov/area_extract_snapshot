@@ -1,4 +1,4 @@
-# Local Clip Export (QGIS plugin)
+# Area Extract Snapshot (QGIS plugin)
 
 One button that saves a **local, clipped copy** of the vector layers you choose –
 handy when heavy analyses on large or remote data (PostGIS, WFS, ArcGIS Feature
@@ -8,7 +8,7 @@ Works with **QGIS 3.22+ (Qt5)** and **QGIS 4 (Qt6)**.
 
 ## Usage
 
-1. Click the toolbar button (or *Vector ▸ Local Clip Export*).
+1. Click the toolbar button (or *Vector ▸ Area Extract Snapshot*).
 2. **Clip area**
    - *Polygon layer* – the active layer in the Layers panel is preselected
      when it is a polygon layer. If the layer has selected features, only those are used
@@ -59,7 +59,7 @@ The export runs as a background task (progress and cancel in the task manager).
 
 When a server request fails, QGIS' providers log a warning (e.g. *Error
 transferring … server replied: Unknown Code*) and silently skip those features.
-Local Clip Export watches the QGIS log for errors on the URL of the layer being
+Area Extract Snapshot watches the QGIS log for errors on the URL of the layer being
 exported. If any occur, the layer is read again (up to 3 attempts; features
 already downloaded are cached by the provider, so only missing ones are
 requested again). If requests still fail on the last attempt, the export is
