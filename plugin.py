@@ -254,7 +254,9 @@ class LocalClipExportPlugin:
                         task.errors.append("{}: style not saved ({})".format(res["display_name"], err))
             if group is not None:
                 project.addMapLayer(out_layer, False)
-                group.addLayer(out_layer)
+                node = group.addLayer(out_layer)
+                if node is not None:
+                    node.setExpanded(False)  # don't show every symbology category
 
         # Only now is everything written: report first, then remove the marker –
         # unless features are known to be missing (server errors).

@@ -10,13 +10,14 @@ about=Adds one button to QGIS that creates a local copy of the vector layers you
     Features can be cut at the boundary or kept whole when they intersect.
     Output: a new subfolder named "<name>_<date>_<time>" in a folder of your choice, containing either one GeoPackage with all layers or one file per layer (GeoPackage, Shapefile, FlatGeobuf, GeoJSON). You choose which fields are exported (per layer, saved in the project). Layer styles are copied, the clip area can be saved as a layer, and an export_info.txt documents what was exported.
     The export runs as a background task and can be cancelled. Works with QGIS 3 (Qt5) and QGIS 4 (Qt6).
-version=0.5.0
+version=0.5.1
 author=Klaus
 email=your.email@example.com
 repository=https://github.com/YOUR_ACCOUNT/local_clip_export
 tracker=https://github.com/YOUR_ACCOUNT/local_clip_export/issues
 homepage=https://github.com/YOUR_ACCOUNT/local_clip_export
-changelog=0.5.0 - Web-service layers (ArcGIS REST, WFS …): network errors logged by QGIS while reading a layer are detected; the layer is read again (up to 3 attempts). If requests still fail the export is reported as INCOMPLETE and the INCOMPLETE_EXPORT.txt marker is kept.
+changelog=0.5.1 - Exported layers added to the project are collapsed in the layer tree.
+    0.5.0 - Web-service layers (ArcGIS REST, WFS …): network errors logged by QGIS while reading a layer are detected; the layer is read again (up to 3 attempts). If requests still fail the export is reported as INCOMPLETE and the INCOMPLETE_EXPORT.txt marker is kept.
     0.4.0 - New option: skip layers with no features in the clip area (no empty files or GeoPackage tables); skipped layers are listed in export_info.txt.
     0.3.1 - The active layer is preselected as clip layer when it is a polygon layer.
     0.3.0 - Only symbology, labels, rendering and map tips are copied from the source layer style; forms, field configuration, aliases, actions, variables and layer flags are no longer carried over.
