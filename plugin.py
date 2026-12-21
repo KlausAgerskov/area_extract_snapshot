@@ -256,8 +256,14 @@ class LocalClipExportPlugin:
                 project.addMapLayer(out_layer, False)
                 group.addLayer(out_layer)
 
-        # Only now is everything written: report first, then remove the marker.
-        if task.write_info_file() and not remove_marker(out_dir):
+        # Only now is everything written: report first, then remove the marker –
+        # unless features are known to be missing (server errors).
+        info_ok = task.write_info_file()
+        if task.incomplete:
+            self._mark_incomplete(out_dir, "Export finished {} but data is MISSING because of server errors:\n\n{}"
+                                  "\n\nSee export_info.txt. Run the export again.".format(
+                                      datetime.now().strftime("%Y-%m-%d %H:%M"), "\n".join(task.incomplete)))
+        elif info_ok and not remove_marker(out_dir):
             task.errors.append("Could not remove {} – the export is complete".format("INCOMPLETE_EXPORT.txt"))
         self._report(task)
 
@@ -304,13 +310,19 @@ class LocalClipExportPlugin:
         if task.skipped:
             text += " – {} layer(s) without features in the clip area not saved".format(len(task.skipped))
         level = message_level("Success")
-        if task.errors:
+        if task.incomplete:
+            text = "INCOMPLETE export – {} layer(s) are missing features because of server errors. {}".format(
+                len(task.incomplete), text)
+            level = message_level("Critical")
+            for err in task.errors:
+                QgsApplication.messageLog().logMessage(err, PLUGIN_NAME, message_level("Warning"))
+        elif task.errors:
             text += " – with {} warning(s), see export_info.txt / log".format(len(task.errors))
             level = message_level("Warning")
             for err in task.errors:
                 QgsApplication.messageLog().logMessage(err, PLUGIN_NAME, message_level("Warning"))
 
-        self._push_with_folder_button(text, p["out_dir"], level, 0 if task.errors else 15)
+        self._push_with_folder_button(text, p["out_dir"], level, 0 if (task.errors or task.incomplete) else 15)
 
 
 # Only these parts of a layer style are copied. Everything else (forms, field

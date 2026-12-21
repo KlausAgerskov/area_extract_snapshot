@@ -7,10 +7,14 @@ layer data from a QgsTask.
 """
 
 import os
+import time
 import traceback
 from datetime import datetime
+from urllib.parse import unquote
 
 from qgis.core import (
+    QgsApplication,
+    QgsDataSourceUri,
     QgsCoordinateTransform,
     QgsCsException,
     QgsFeature,
@@ -22,6 +26,8 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsWkbTypes,
 )
+from qgis.PyQt.QtCore import Qt
+
 from .clip_tools import conform_geometry, extract_geometry_type
 from .compat import enum_value, field_type, is_integer_field
 
@@ -34,6 +40,24 @@ FORMATS = {
 }
 
 CHECK_CANCEL_EVERY = 200
+# A layer read from a web service is read again (up to this many times in total)
+# if network errors were logged for it – the provider then silently drops features.
+MAX_ATTEMPTS = 3
+RETRY_PAUSE_S = 3
+
+
+def _normalise_url(url):
+    return unquote(url or "").split("?")[0].rstrip("/").lower()
+
+
+def service_url(layer):
+    """Base URL of a web-service layer (ArcGIS REST, WFS, OGC API …) or None."""
+    try:
+        url = QgsDataSourceUri(layer.source()).param("url")
+    except Exception:  # noqa: BLE001
+        url = ""
+    url = _normalise_url(url)
+    return url or None
 
 
 def _writer_no_error():
@@ -77,6 +101,7 @@ class LayerJob:
         self.excluded_fields = [
             all_fields.at(i).name() for i in range(all_fields.count()) if i not in self.attr_indexes
         ]
+        self.url = service_url(layer)
         self.wkb_type = layer.wkbType()
         self.crs = layer.crs()
         self.feature_count = max(layer.featureCount(), 0)
@@ -99,6 +124,14 @@ class ExportTask(QgsTask):
         self.results = []   # dicts: path, layer_name, uri, source_layer_id, display_name, count, driver
         self.errors = []    # strings
         self.skipped = []   # names of layers without features in the clip area
+        self.incomplete = []  # reasons why the data is known to be incomplete
+        self.retries = []     # informational: layers that needed another attempt
+        # Network errors logged by QGIS while a layer is read. DirectConnection makes the
+        # slot run in whichever thread logs the message; it only appends to a list.
+        self._net_errors = []
+        self._watch_url = None
+        self._log = QgsApplication.messageLog()
+        self._log.messageReceived.connect(self._on_log_message, Qt.ConnectionType.DirectConnection)
         self.exception = None
         self._gpkg_created = False  # set only once the shared GeoPackage really exists
 
@@ -127,13 +160,57 @@ class ExportTask(QgsTask):
         for job in jobs:
             if self.isCanceled():
                 return False
-            self._export_layer(job, step, total)
+            self._export_layer_with_retry(job, step, total)
             step += 1
             self.setProgress(100.0 * step / total)
 
         # export_info.txt and removal of the marker happen on the main thread,
         # after layer styles have been saved (see plugin.py).
         return not self.isCanceled()
+
+    # ------------------------------------------------ network error handling
+    def _on_log_message(self, message, tag="", level=None):
+        url = self._watch_url
+        if url and url in unquote(message or "").lower():
+            self._net_errors.append(message)
+
+    def _disconnect_log(self):
+        try:
+            self._log.messageReceived.disconnect(self._on_log_message)
+        except (TypeError, RuntimeError):
+            pass
+
+    def _export_layer_with_retry(self, job, step, total):
+        if not job.url:
+            self._export_layer(job, step, total)
+            return
+        self._watch_url = job.url
+        try:
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                mark = len(self._net_errors)
+                n_results, n_skipped, n_errors = len(self.results), len(self.skipped), len(self.errors)
+                self._export_layer(job, step, total)
+                failed_requests = len(self._net_errors) - mark
+                if failed_requests == 0 or self.isCanceled():
+                    if attempt > 1:
+                        self.retries.append("{}: complete after {} attempts".format(job.layer_name, attempt))
+                    return
+                if attempt < MAX_ATTEMPTS:
+                    # Undo this attempt's bookkeeping; the file is overwritten next time.
+                    del self.results[n_results:]
+                    del self.skipped[n_skipped:]
+                    del self.errors[n_errors:]
+                    for _ in range(RETRY_PAUSE_S * 10 * attempt):
+                        if self.isCanceled():
+                            return
+                        time.sleep(0.1)
+                else:
+                    reason = ("{}: {} request(s) to the server failed in the last of {} attempts – "
+                              "features are MISSING from this layer".format(job.layer_name, failed_requests, MAX_ATTEMPTS))
+                    self.errors.append(reason)
+                    self.incomplete.append(reason)
+        finally:
+            self._watch_url = None
 
     # ------------------------------------------------------- path handling
     def _target(self, out_name):
@@ -390,6 +467,14 @@ class ExportTask(QgsTask):
                 lines.append("      fields: {}".format(", ".join(r["fields"]) or "(none)"))
             if r["excluded"]:
                 lines.append("      excluded fields: {}".format(", ".join(r["excluded"])))
+        if self.incomplete:
+            lines.append("")
+            lines.append("INCOMPLETE – server errors, features are missing:")
+            lines.extend("  " + r for r in self.incomplete)
+        if self.retries:
+            lines.append("")
+            lines.append("Read again after network errors:")
+            lines.extend("  " + r for r in self.retries)
         if self.skipped:
             lines.append("")
             lines.append("Not saved – no features in the clip area:")
@@ -409,6 +494,7 @@ class ExportTask(QgsTask):
     # ------------------------------------------------------------ finished
     def finished(self, result):
         # Runs on the main thread
+        self._disconnect_log()
         if self.on_finished:
             self.on_finished(self, result)
 

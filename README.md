@@ -55,6 +55,17 @@ The export runs as a background task (progress and cancel in the task manager).
   QGIS was closed during the export.
 - `export_info.txt` lists the exported and excluded fields of every layer.
 
+## Web-service layers (ArcGIS REST, WFS …)
+
+When a server request fails, QGIS' providers log a warning (e.g. *Error
+transferring … server replied: Unknown Code*) and silently skip those features.
+Local Clip Export watches the QGIS log for errors on the URL of the layer being
+exported. If any occur, the layer is read again (up to 3 attempts; features
+already downloaded are cached by the provider, so only missing ones are
+requested again). If requests still fail on the last attempt, the export is
+reported as **INCOMPLETE**, the affected layers are listed in
+`export_info.txt`, and `INCOMPLETE_EXPORT.txt` is kept in the folder.
+
 ## Notes
 
 - Output keeps each layer's own CRS.
