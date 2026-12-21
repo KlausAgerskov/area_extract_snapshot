@@ -12,10 +12,10 @@ about=Adds one button to QGIS that creates a local copy of the vector layers you
     The export runs as a background task and can be cancelled. Works with QGIS 3 (Qt5) and QGIS 4 (Qt6).
 version=0.7.0
 author=Klaus
-email=your.email@example.com
-repository=https://github.com/YOUR_ACCOUNT/area_extract_snapshot
-tracker=https://github.com/YOUR_ACCOUNT/area_extract_snapshot/issues
-homepage=https://github.com/YOUR_ACCOUNT/area_extract_snapshot
+email=klaua@nst.dk
+repository=https://github.com/KlausAgerskov/area_extract_snapshot
+tracker=https://github.com/KlausAgerskov/area_extract_snapshot/issues
+homepage=https://github.com/KlausAgerskov/area_extract_snapshot/wiki
 changelog=0.7.0 - Dates use month abbreviations (2026-dec-21) in folder names, export_info.txt and markers to avoid day/month mix-ups. New Help button and menu entry showing the user guide inside QGIS.
     0.6.0 - Renamed from "Local Clip Export" to "Area Extract Snapshot". Settings and per-layer field choices saved under the old name are taken over.
     0.5.1 - Exported layers added to the project are collapsed in the layer tree.
